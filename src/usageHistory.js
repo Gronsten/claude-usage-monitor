@@ -10,7 +10,28 @@ class UsageHistory {
     constructor(historyFilePath) {
         // Store in OS temp directory alongside session-data.json
         this.historyFilePath = historyFilePath || path.join(os.tmpdir(), 'claude-usage-history.json');
-        this.maxDataPoints = 96; // Keep last 96 data points (8 hours at 5-min intervals)
+        this.fullResolutionMs = 8 * 60 * 60 * 1000;    // Keep every point for the last 8 hours
+        this.retentionMs = 8 * 24 * 60 * 60 * 1000;    // Keep thinned history for 8 days (covers a 7-day window)
+    }
+
+    /**
+     * Drop points older than the retention period and thin older ones to one per hour,
+     * so a week of history stays small (~270 points) however often the data refreshes.
+     * @param {Array} points - Data points, oldest first
+     * @param {number} now - Current time in ms
+     * @returns {Array}
+     */
+    prunePoints(points, now = Date.now()) {
+        const hourSeen = new Set();
+        return points.filter(point => {
+            const age = now - Date.parse(point.timestamp);
+            if (!(age <= this.retentionMs)) return false;        // too old (or unparseable)
+            if (age <= this.fullResolutionMs) return true;       // recent: keep everything
+            const hour = Math.floor(Date.parse(point.timestamp) / 3600000);
+            if (hourSeen.has(hour)) return false;
+            hourSeen.add(hour);
+            return true;
+        });
     }
 
     /**
@@ -40,23 +61,21 @@ class UsageHistory {
 
     /**
      * Add a new data point to history
-     * @param {number} fiveHourUsage - 5-hour usage percentage
+     * @param {number} fiveHourUsage - 5-hour (session) usage percentage
+     * @param {number|null} weekUsage - Weekly usage percentage, or null if unavailable
      */
-    async addDataPoint(fiveHourUsage) {
+    async addDataPoint(fiveHourUsage, weekUsage = null) {
         const data = await this.loadData();
 
         const dataPoint = {
             timestamp: new Date().toISOString(),
-            fiveHour: fiveHourUsage
+            fiveHour: fiveHourUsage,
+            week: weekUsage
         };
 
-        // Add new data point
+        // Add new data point, then prune/thin old ones
         data.dataPoints.push(dataPoint);
-
-        // Keep only the last N data points
-        if (data.dataPoints.length > this.maxDataPoints) {
-            data.dataPoints = data.dataPoints.slice(-this.maxDataPoints);
-        }
+        data.dataPoints = this.prunePoints(data.dataPoints);
 
         data.lastUpdated = dataPoint.timestamp;
 
@@ -208,6 +227,54 @@ class UsageHistory {
             return this.generateBrailleSparkline(normalizedValues);
         }
         return this.generateSparkline(normalizedValues);
+    }
+
+    /**
+     * Weekly usage activity per time slice over the last 7 days, newest on the right.
+     * Same style as the 5-hour graph: the height of a slice is how much usage ROSE in it
+     * (not the cumulative percentage), scaled to the busiest slice, drawn as block characters.
+     * Slices with no activity (or no history yet) draw as the lowest block.
+     * @param {number} count - Number of characters across the window (28 = 6 hours each)
+     * @param {number} windowMs - Window length (default 7 days)
+     * @returns {Promise<string>}
+     */
+    async getWeekSparkline(count = 28, windowMs = 7 * 24 * 60 * 60 * 1000) {
+        const data = await this.loadData();
+        const activity = UsageHistory.bucketActivity(data.dataPoints, 'week', Date.now(), windowMs, count);
+        const max = Math.max(...activity, 0);
+        // Scale to 0-100 against the busiest slice; an all-quiet window stays flat at the lowest block
+        const normalized = activity.map(v => (max > 0 ? (v / max) * 100 : 0));
+        return this.generateSparkline(normalized);
+    }
+
+    /**
+     * Pure bucketing step of getWeekSparkline (separate so it can be unit-tested): sum the
+     * positive rises in a series between consecutive readings, attributed to the time slice
+     * of the later reading. A drop (the window reset) counts as no activity.
+     * @param {Array} points - History data points, oldest first
+     * @param {'fiveHour'|'week'} field - Which series to read
+     * @param {number} now - End of the window in ms
+     * @param {number} windowMs - Window length in ms
+     * @param {number} count - Number of slices
+     * @returns {number[]} Usage rise per slice, oldest first
+     */
+    static bucketActivity(points, field, now, windowMs, count) {
+        const start = now - windowMs;
+        const sliceMs = windowMs / count;
+        const activity = new Array(count).fill(0);
+        let previous = null;
+
+        for (const point of points) {
+            const time = Date.parse(point.timestamp);
+            const value = point[field];
+            if (typeof value !== 'number' || Number.isNaN(time)) continue;
+            if (previous !== null && time >= start && time <= now) {
+                const index = Math.min(count - 1, Math.floor((time - start) / sliceMs));
+                activity[index] += Math.max(0, value - previous);
+            }
+            previous = value;
+        }
+        return activity;
     }
 
     /**

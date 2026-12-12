@@ -347,17 +347,23 @@ Response:
 
 **Tree View Structure**:
 ```
-Claude Usage
-├── 📊 Usage (5-hour): 45%
-│   ├── 📈 Sparkline: ▁▁▂▂▃▃▄▅▅▆▆▇▇█▇▆▆▅▅▄▃▃▂▂ (4 hours)
-│   └── ⏰ Resets in: 2h 30m (14:30)
-├── 🎯 Session Tokens: 45,234 / 200,000 (~23%)
-│   ├── ↗️ Input: 20,123 tokens
-│   ├── ↙️ Output: 15,111 tokens
-│   ├── 💾 Cache Read: 45,234 tokens
-│   └── 🔧 Cache Creation: 10,000 tokens
+Session Usage
+├── 📈 ▁▁▂▂▃▃▄▅▅▆▆▇▇█▇▆▆▅▅▄▃▃▂▂        (session activity graph)
+├── 📊 Session usage: 45%              (icon follows usage pace)
+├── ⏰ Resets in: 2h 30m (14:30)
+├── 📈 ▁▁▁▂▁▁▃▁▁▁▅▂▁▁▁▁▂▆▁▁▁▃▁▁▁▁▁▁    (weekly activity graph, 28 slices of 6 h)
+├── 📊 Week usage: 11%
+├── ⏰ Resets in: 5d 2h (Thu 00:00)
+├── (Session token rows, only when claudeUsage.showTokenUsage is on)
 └── 🕐 Last updated: 2:45 PM
 ```
+
+The three weekly rows are hidden when Claude.ai reports no weekly value (`usagePercentWeek` is null).
+
+**Menus** (`package.json` `contributes.menus`): `claude-usage.fetchNow` has a refresh icon in the
+view title bar (`view/title`) and a "Fetch Claude Usage Now" entry in the row context menu
+(`view/item/context`). VS Code does not let extensions add items to a status bar item's own
+right-click menu.
 
 **Icon System**:
 - Critical (≥90%): `$(error)` Red error icon
@@ -433,83 +439,66 @@ Claude Usage
 
 **Status Bar Display**:
 ```
-Text: $(icon) Claude: 45% | Tokens: ~26%
-Color: $(warning) Orange (warning level)
-Click: Opens tree view panel
+Text:  $(icon) Claude: 45%              (| Tokens: ~26% when token tracking is on)
+Color: by usage pace - low $(check) green, medium $(warning) orange, high $(error) red
+Click: claude-usage-view.focus (opens the Claude Usage panel)
 ```
 
-**Tooltip (Markdown Format)**:
-```markdown
-**Claude.ai Web Usage:**
-- 5-hour: 45% (resets in 2h 30m)
+**Tooltip**: a `MarkdownString` with `supportHtml` and theme icons, laid out like the Copilot
+status panel:
 
-**Session Token Usage:**
-- Current: 45,234 / 200,000 (~23%)
-
-**Usage Level:** Moderate (50-79%)
-Much work, many thought
-
-*Last updated: 2:45 PM*
-*Extension version: 2.3.9*
-*Click to view details*
+```
+☁ Claude Usage
+Session                                Resets in 4h 12m (03:55)
+10% used
+[blue fill][grey track]                                  (flat bar)
+──────────────────────────────────────────────────────────────
+Week                              Resets in 5d 2h (Thu 00:00)
+11% used
+[blue fill][grey track]
+──────────────────────────────────────────────────────────────
+Usage Pace  ✓ Low                        Projected 38% by reset
+──────────────────────────────────────────────────────────────
+Updated 11:55 PM · v2.9.0                             ↻ Refresh
 ```
 
-**Icon Selection Based on Activity Level**:
-```javascript
-idle:     new vscode.ThemeIcon('pass', new vscode.ThemeColor('charts.green'))
-light:    new vscode.ThemeIcon('info', new vscode.ThemeColor('charts.blue'))
-moderate: new vscode.ThemeIcon('warning', new vscode.ThemeColor('charts.orange'))
-heavy:    new vscode.ThemeIcon('error', new vscode.ThemeColor('charts.red'))
-```
+Helpers: `row(left, right)` (one-row `<table width="100%">` with a right-aligned cell),
+`usageBlock()` (label row, `<h2>` percent with a small "used" in its own cell so it is not bold,
+bar), `progressBar()` (runs of `&nbsp;` with a `background-color` span; its width also sets the
+hover width), `muted()` (grey text), `codicon()`, `paceSummary()` (short projection text).
+
+Constraints found in VS Code's hover sanitizer: `span` `style` accepts only `color`,
+`background-color`, `display:inline-block` and `border-radius`; tables accept `width`, `align` and
+`colspan`. Theme variables (`var(--vscode-...)`) did not colour the bar in testing, so the colours
+are hex values tuned for dark themes. Keep each HTML block on one line (a blank line ends it).
+The Refresh link is `command:claude-usage.fetchNow`, allowed through `isTrusted.enabledCommands`.
 
 ---
 
-### 7. activityMonitor.js (Usage Level Calculator)
+### 7. activityMonitor.js (Usage Pace)
 
-**Lines**: 93
-**Role**: Calculates overall usage level based on both Claude.ai and token usage
+**Role**: Works out whether usage is outpacing the time left in the 5-hour window. Token data is
+ignored (token tracking is deprecated).
 
 **Key Functions**:
 
 | Function | Purpose | Returns |
 |----------|---------|---------|
-| `getActivityLevel(usageData, sessionData)` | Determine usage level | 'idle' \| 'light' \| 'moderate' \| 'heavy' |
-| `getStats(usageData, sessionData)` | Calculate detailed stats | Object with percentages and level |
-| `getActivityDescription(level)` | Human-readable description | Flavor text for each level |
+| `calculatePace(usageData)` | Project usage at reset | `{level, pace, projectedPercent, minutesToLimit, tooEarly, usagePercent}` |
+| `getStats(usageData)` | Pace plus description | `calculatePace` result + `description` |
+| `getActivityDescription(pace)` | Long explanation | e.g. "Room to spare: projected 38% by reset" |
 
-**Level Thresholds**:
-```javascript
-Heavy:    80-100%  "Running low!"
-Moderate: 50-79%   "Much work, many thought"
-Light:    25-49%   "Quarter+ used"
-Idle:     0-24%    "Plenty of Claude time!"
+**Levels** (`projectedPercent = usagePercent / elapsedMinutes * 300`):
+
+```
+Low:    projected under 70%
+Medium: projected 70-100%
+High:   projected over 100% (minutesToLimit = time until 100% at the current rate)
 ```
 
-**Algorithm**:
-```javascript
-function getActivityLevel(usageData, sessionData) {
-  const claudePercent = Math.max(
-    usageData.fiveHourUsage || 0,
-    usageData.sevenDayUsage || 0
-  );
-
-  const tokenPercent = sessionData.tokenUsage
-    ? (sessionData.tokenUsage.current / sessionData.tokenUsage.limit) * 100
-    : 0;
-
-  const maxPercent = Math.max(claudePercent, tokenPercent);
-
-  if (maxPercent >= 80) return 'heavy';
-  if (maxPercent >= 50) return 'moderate';
-  if (maxPercent >= 25) return 'light';
-  return 'idle';
-}
-```
-
-**Why MAX of both percentages?**
-- Conservative approach: Shows highest urgency
-- User sees worst-case scenario
-- Prevents surprise rate limiting
+The first 15 minutes of a window are "too early to project". Without a usable reset time it falls
+back to absolute thresholds (80% high, 50% medium). The tooltip shows the short form from
+`statusBar.js` `paceSummary()`.
 
 ---
 
@@ -524,10 +513,11 @@ function getActivityLevel(usageData, sessionData) {
 
 | Function | Purpose | Algorithm |
 |----------|---------|-----------|
-| `addDataPoint(fiveHourUsage)` | Save new data point | Appends with timestamp, auto-cleanup old data |
-| `getRecentDataPoints(count)` | Retrieve last N points | Returns array of {timestamp, value} |
+| `addDataPoint(fiveHourUsage, weekUsage)` | Save new data point | Appends with timestamp; `prunePoints` keeps full resolution for 8 h, then hourly up to 8 days |
 | `generateSparkline(values)` | Convert numbers to blocks | Maps 0-100% to `▁▂▃▄▅▆▇█` characters |
-| `getFiveHourSparkline(count)` | Get sparkline string | Calls generateSparkline with last N values |
+| `getFiveHourSparkline(count)` | Session graph | Recent session readings |
+| `getWeekSparkline(count, windowMs)` | Weekly activity graph | 28 slices over 7 days, scaled to the busiest slice |
+| `bucketActivity(points, field, now, windowMs, count)` (static) | Activity per slice | Sums rises between consecutive readings; drops (resets) count as 0 |
 
 **Sparkline Algorithm**:
 ```javascript
