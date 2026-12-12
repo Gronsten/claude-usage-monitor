@@ -2,6 +2,27 @@
 
 All notable changes to the "claude-usage-monitor" extension will be documented in this file.
 
+## [2.9.0] - 2026-12-12
+
+### Added
+- **Weekly usage**: the "This week" (7-day) usage and its reset time, read from the usage API's
+  `seven_day` field or, as a fallback, from the usage modal text. Shown in the tooltip and the
+  tree view; hidden when Claude.ai reports no weekly value (instead of showing a false 0%).
+- **Weekly activity graph** in the tree view, in the same style as the session graph: 28 slices
+  over 7 days, each showing how much usage was added in that slice, scaled to the busiest slice.
+  Usage history is now kept (thinned to hourly) for up to 8 days to feed it.
+- **Refresh in the Claude Usage panel**: a refresh button in the panel title bar and a
+  "Fetch Claude Usage Now" entry in the right-click menu of its rows.
+- **Refresh link in the tooltip**.
+
+### Changed
+- **Clicking the status bar item opens the Claude Usage panel** instead of refreshing.
+- **Redesigned tooltip**, laid out like the Copilot status panel: Session and Week blocks with a
+  large percentage, a flat two-colour progress bar and the reset time right-aligned; Usage Pace
+  with the projection ("Projected 38% by reset") right-aligned; a footer with the update time,
+  version and Refresh link; thin dividers between sections.
+- Reset clock times in the tree view now come from the exact reset timestamp, matching the tooltip.
+
 ## [2.8.1] - 2026-11-12
 
 ### Changed

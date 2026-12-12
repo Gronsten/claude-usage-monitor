@@ -3,7 +3,7 @@
 const vscode = require("vscode");
 const { ClaudeUsageScraper } = require("./scraper");
 const { UsageHistory } = require("./usageHistory");
-const { calculateResetClockTime } = require("./utils");
+const { calculateResetClockTime, formatResetAt } = require("./utils");
 const { ActivityMonitor } = require("./activityMonitor");
 
 class UsageDataProvider {
@@ -96,7 +96,10 @@ class UsageDataProvider {
     );
 
     // Calculate reset time in real clock format (24-hour)
-    const resetClockTime = calculateResetClockTime(this.usageData.resetTime);
+    // Prefer the exact reset timestamp (same value the tooltip shows); fall back to the relative text
+    const resetClockTime =
+      formatResetAt(this.usageData.resetsAt) ||
+      calculateResetClockTime(this.usageData.resetTime);
     items.push(
       new UsageTreeItem(
         "Resets in",
@@ -105,6 +108,40 @@ class UsageDataProvider {
         "time"
       )
     );
+
+    // Weekly window: same graph style as the session graph above (block characters showing
+    // usage activity per time slice), then the weekly usage and reset. Hidden when the API
+    // reported no weekly value.
+    if (this.usageData.usagePercentWeek !== null && this.usageData.usagePercentWeek !== undefined) {
+      const weekGraph = await this.usageHistory.getWeekSparkline();
+      items.push(
+        new UsageTreeItem(
+          weekGraph,  // graph as label (no value = no colon), like the session graph
+          "",
+          vscode.TreeItemCollapsibleState.None,
+          "graph"
+        )
+      );
+      items.push(
+        new UsageTreeItem(
+          "Week usage",
+          `${this.usageData.usagePercentWeek}%`,
+          vscode.TreeItemCollapsibleState.None,
+          "info"  // neutral: the pace level is only defined for the 5-hour session
+        )
+      );
+      if (this.usageData.resetTimeWeek) {
+        const weekResetClock = formatResetAt(this.usageData.resetsAtWeek, true);
+        items.push(
+          new UsageTreeItem(
+            "Resets in",
+            `${this.usageData.resetTimeWeek}${weekResetClock ? ` (${weekResetClock})` : ""}`,
+            vscode.TreeItemCollapsibleState.None,
+            "time"
+          )
+        );
+      }
+    }
 
     // Add session token usage if available
     if (this.sessionData && this.sessionData.tokenUsage) {
@@ -206,7 +243,10 @@ class UsageDataProvider {
 
           // Save data point to history for sparkline generation
           if (this.usageData) {
-            await this.usageHistory.addDataPoint(this.usageData.usagePercent);
+            await this.usageHistory.addDataPoint(
+              this.usageData.usagePercent,
+              this.usageData.usagePercentWeek ?? null
+            );
           }
 
           progress.report({ increment: 100, message: "Complete!" });

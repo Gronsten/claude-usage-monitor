@@ -4,6 +4,7 @@ const os = require('os');
 const fs = require('fs');
 const { execFile } = require('child_process');
 const vscode = require('vscode');
+const { parseUsageModalText } = require('./utils');
 // Claude.ai serves usage as a settings modal on a hash route
 const DEFAULT_USAGE_URL = 'https://claude.ai/new#settings/usage';
 
@@ -621,19 +622,26 @@ class ClaudeUsageScraper {
      */
     processApiResponse(apiResponse) {
         try {
-            const fiveHoursUsage = apiResponse.five_hour?.utilization || 0;
-            const resetsAtFiveHour = apiResponse.five_hour?.resets_at;
+            // Log the field names once per fetch: Claude.ai has renamed these before,
+            // and this is the quickest way to spot a new weekly field.
+            console.log('Usage API fields:', Object.keys(apiResponse).join(', '));
 
-            // Note: seven_day field was deprecated by Claude.ai API
-            // Keeping for backward compatibility but will return 0
-            const sevenDayUsage = apiResponse.seven_day?.utilization || 0;
-            const resetsAt = apiResponse.seven_day?.resets_at;
+            const fiveHoursUsage = apiResponse.five_hour?.utilization || 0;
+            const resetsAtFiveHour = apiResponse.five_hour?.resets_at || null;
+
+            // "This week" bar in the usage modal. The legacy seven_day limit was deprecated
+            // and reported nothing useful; the weekly section replaced it. A missing value is
+            // null (not 0) so the UI can hide the weekly row instead of showing a false 0%.
+            const weekUtilization = apiResponse.seven_day?.utilization;
+            const resetsAtWeek = apiResponse.seven_day?.resets_at || null;
 
             return {
                 usagePercent: fiveHoursUsage,
                 resetTime: this.calculateResetTime(resetsAtFiveHour),
-                usagePercentWeek: sevenDayUsage,
-                resetTimeWeek: this.calculateResetTime(resetsAt),
+                resetsAt: resetsAtFiveHour,          // exact ISO reset time of the 5-hour window
+                usagePercentWeek: typeof weekUtilization === 'number' ? weekUtilization : null,
+                resetTimeWeek: resetsAtWeek ? this.calculateResetTime(resetsAtWeek) : null,
+                resetsAtWeek,                        // exact ISO reset time of the weekly window
                 timestamp: new Date(),
                 rawData: apiResponse // Keep raw data for future use
             };
@@ -695,37 +703,31 @@ class ClaudeUsageScraper {
             // Fallback: Extract text content and parse usage data from HTML
             console.log('Using HTML scraping method');
 
-            // The usage modal renders client-side; give it a chance to appear
+            // The usage modal renders client-side; give it a chance to appear.
+            // Current layout: "Current session ... 9%"; older layout: "45% used".
             await this.page.waitForFunction(
-                () => /\d+%\s*used/i.test(document.body.innerText),
+                () => /Current session[\s\S]{0,200}?\d+\s*%/i.test(document.body.innerText) ||
+                    /\d+%\s*used/i.test(document.body.innerText),
                 { timeout: 20000 }
             ).catch(() => { /* handled below via null check */ });
-            const data = await this.page.evaluate(() => {
-                const bodyText = document.body.innerText;
+            const bodyText = await this.page.evaluate(() => document.body.innerText);
 
-                // Extract usage percentage
-                const usageMatch = bodyText.match(/(\d+)%\s*used/i);
-                const usagePercent = usageMatch ? parseInt(usageMatch[1], 10) : null;
-
-                // Extract reset time
-                const resetMatch = bodyText.match(/Resets?\s+in\s+([^\n]+)/i);
-                const resetTime = resetMatch ? resetMatch[1].trim() : null;
-
-                return {
-                    usagePercent,
-                    resetTime,
-                    bodyText: bodyText.substring(0, 500) // For debugging
-                };
-            });
-
-            if (data.usagePercent === null) {
-                console.error('Usage scrape found no percentage. Page text sample:', data.bodyText);
+            const modal = parseUsageModalText(bodyText);
+            if (!modal.session) {
+                console.error('Usage scrape found no percentage. Page text sample:', bodyText.substring(0, 500));
                 throw new Error('Could not find usage percentage on settings page. The page layout may have changed.');
             }
 
+            // Same shape as processApiResponse so the rest of the extension is unaware of the source
+            const resetsAt = modal.session.resetsAt ? modal.session.resetsAt.toISOString() : null;
+            const resetsAtWeek = modal.week && modal.week.resetsAt ? modal.week.resetsAt.toISOString() : null;
             return {
-                usagePercent: data.usagePercent,
-                resetTime: data.resetTime || 'Unknown',
+                usagePercent: modal.session.percent,
+                resetTime: resetsAt ? this.calculateResetTime(resetsAt) : 'Unknown',
+                resetsAt,
+                usagePercentWeek: modal.week ? modal.week.percent : null,
+                resetTimeWeek: resetsAtWeek ? this.calculateResetTime(resetsAtWeek) : null,
+                resetsAtWeek,
                 timestamp: new Date()
             };
 

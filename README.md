@@ -26,12 +26,14 @@ Your Claude.ai 5-hour usage at a glance, with an icon colored by usage pace.
 ### Detailed Tooltip
 ![Hover Tooltip](screenshots/tooltip.png)
 
-Hover over the status bar for detailed usage information including reset times and your usage pace.
+Hover over the status bar for a usage card: session (5-hour) and weekly usage with progress bars
+and reset times, your usage pace with the projected usage at reset, and a Refresh link.
 
 ### Tree View Panel
 ![Tree View Panel](screenshots/tree-view.png)
 
-Dedicated activity bar panel with 5-hour usage, reset countdown and a usage trend sparkline.
+Dedicated activity bar panel with session and weekly usage, reset countdowns and activity graphs.
+Refresh from the panel's title bar or its right-click menu.
 
 ### Configuration Settings
 ![Settings](screenshots/settings.png)
@@ -46,7 +48,8 @@ Options for auto-refresh interval, headless mode, the usage page URL and more.
   - Intelligent fallback to HTML scraping if API fails
   - No breaking changes when Claude.ai updates their UI
 - **5-Hour Usage Monitoring**: Claude.ai usage percentage with reset countdown and clock time
-- **Usage Trend**: Sparkline of recent usage in the tree view
+- **Weekly Usage**: The 7-day ("This week") usage and reset time, in the tooltip and the tree view
+- **Usage Trend**: Activity graphs for the session and the week in the tree view
 - **Status Bar Integration**: Usage at a glance (e.g., "Claude: 45%"), colored by usage pace
 - **Tree View Panel**: Detailed usage information in a dedicated side panel
 - **Configurable Auto-Refresh**: Customizable refresh interval (1-60 minutes, default 5 minutes)
@@ -99,12 +102,13 @@ The extension will **automatically fetch usage data** when VS Code starts. If yo
 
 There are several ways to fetch your usage data:
 
-1. **Click the status bar item** (right side of VS Code)
-2. **Use Command Palette** (`Ctrl+Shift+P` / `Cmd+Shift+P`):
+1. **Click Refresh in the status bar tooltip** (hover the status bar item)
+2. **Use the Claude Usage panel**: the refresh button in its title bar, or right-click any row
+   and choose "Fetch Claude Usage Now"
+3. **Use Command Palette** (`Ctrl+Shift+P` / `Cmd+Shift+P`):
    - Search for "Fetch Claude Usage Now"
-3. **View the Activity Bar panel**:
-   - Click the Claude Usage icon in the Activity Bar (left sidebar)
-   - View detailed usage information
+
+Clicking the status bar item opens the Claude Usage panel.
 
 ### View Usage Information
 
@@ -113,15 +117,17 @@ There are several ways to fetch your usage data:
   - Orange warning: Medium pace
   - Red error: High pace
   - **Hover tooltip** shows:
-    - Usage percentage
-    - Reset time
-    - Last update timestamp
+    - Session (5-hour) and weekly usage, each with a progress bar and reset time
     - Usage pace (Low/Medium/High) with projected usage at reset
+    - Last update time, extension version and a Refresh link
 
 - **Tree View Panel**: Shows detailed information:
-  - Usage percentage
-  - Time until reset
+  - Session activity graph, usage percentage and time until reset
+  - Weekly activity graph, usage percentage and time until reset (when Claude.ai reports it)
   - Last update timestamp
+
+  The activity graphs show how much usage was added in each time slice, scaled to the busiest
+  slice. The weekly graph fills in as history accumulates over the week.
 
 ## Configuration
 
